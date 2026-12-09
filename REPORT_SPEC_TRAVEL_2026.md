@@ -48,13 +48,16 @@
         <thead><tr>
             <th>酒店</th><th>體系</th><th>入住</th><th>退房</th>
             <th>晚數</th><th>支付</th><th>價錢</th><th>備註</th>
+            <th>現查價</th><th>查價日</th>
         </tr></thead>
         <tbody>
-        <!-- 資料列 or 佔位符 -->
+        <!-- 資料列；無資料時保持空白 -->
         </tbody>
     </table></div>
 </div>
 ```
+
+**⚠️ 欄位只能加在尾端。** `rowEdits` 以欄位索引存成陣列（見「完整 Data Schema」），既有飯店列存的是 8 格，對應 index 0–7；在中間插入欄位會讓所有已存編輯資料錯位。尾端追加則讓舊陣列繼續正確對應，且 `editRow()` 的表單欄位是從 `<thead>` 動態生成，不需改動。
 
 **⚠️ 尚未確認飯店時：保持 `<tbody></tbody>` 空白即可，切勿插入 `colspan` 佔位列。**
 
@@ -71,8 +74,12 @@
   <td class="note">大戶(4708)</td>
   <td class="price">THB 30,000</td>  <!-- 含 Points/哩/里 → 自動套用 class="hotel-pts" -->
   <td class="note">含早餐</td>       <!-- 或 class="dash">— -->
+  <td class="hotel-quote">THB 27,000</td>   <!-- 現查價；無值則 class="dash">— -->
+  <td class="hotel-dates">2026/12/09</td>   <!-- 查價日；無值則 class="dash">— -->
 </tr>
 ```
+
+**資料列不需在 HTML 補齊 10 格。** 既有列維持 8 格即可，`padHotelRows()` 會在載入時補上缺少的 `<td class="dash">—</td>`（冪等，且一併處理 `added` store 還原的新增列）。帶 `colspan` 的列會被跳過不補。
 
 **體系標籤 (`.hotel-system`)：** 紫色小標籤，常見值：`IHG`、`IHG 私享`、`Marriott`、`Marriott 私享`、`Hilton`、`Agoda`、`私享`。
 
@@ -89,7 +96,7 @@
 **方式二：直接編輯 HTML**
 在對應 trip 的 `.hotel-section tbody` 新增 `<tr>` 資料列（格式見 5.2）。
 
-#### 5.4 覆蓋率現況
+#### 5.4 覆蓋率現況（2026/12/09 更新）
 | Tab | 狀態 |
 |-----|------|
 | 2027 Trip 1–2 | 有結構，tbody 空白，可在編輯模式下新增 |
@@ -99,6 +106,8 @@
 | 2024 T1–T7 | 有結構，待補資料（空白 tbody） |
 | 2023 T1–T4 | 有結構，待補資料（空白 tbody） |
 | 2022 T1 | 已填入完整資料 |
+
+**⚠️ 已知結構債（過去行程，尚未修）：** 2023 T4（URT）與 2022 T1（Tokyo）的 `.hotel-section` 掉在 `.trip` 之外，2024 T7（Taiwan TPE）則完全沒有 `.hotel-section`。三者的 tbody 皆為空且屬過去行程，不影響跌價提醒（過去行程本就被排除），但日後若要補這幾趟的飯店資料，須先修正 `</div>` 巢狀。
 
 ### 3. 多分頁管理 (Tab Navigation)
 *   支援 2027 (計劃)、2026 (當前)、2025 (歷史) 及 2022-2024 (歷史) 的切換。
@@ -185,7 +194,7 @@ localStorage / MongoDB store 欄位說明：
         *   Trip 5（2026/04/09–04/19）
     *   **2025 / 2024 / 2023 / 2022 Tab**：所有 trip 均為過去，透過 CSS 選擇器（`#tab-2025 .trip` 等）統一套用淺灰底色，不需個別加 class。
     *   歷史 Tab 的 `.trip-header` 同步從 `#f8fafc` 調整為 `#e8eaed`，與 2026 past trip 保持一致。
-*   **維護注意**：當 2026 Tab 的 Trip 2（09/18）與 Trip 3（12/24）結束後，需手動在其 `<div class="trip">` 加上 `trip-past` class，或考慮未來改為 JS 依日期自動判斷。
+*   **維護注意**：~~結束後需手動加上 `trip-past` class~~ → **已不需要**。`markPastTrips()` 會在載入時掃描每個 `.trip` 的 `.trip-dates`，取最後一個 `YYYY/MM/DD` 當結束日，早於今天即自動套用 `trip-past`。HTML 中不必、也不應手動標記。（本條於 2026/12/09 更正：原敘述自 `markPastTrips()` 實作後即已過時。）
 
 ---
 
@@ -202,4 +211,67 @@ localStorage / MongoDB store 欄位說明：
 
 ---
 
-*最後更新日期：2026/07/07*
+### 8. 飯店跌價提醒 (Price Watch) — 2026/12/09
+
+**需求**：未來入住的飯店，若價格下跌要能提醒去重訂。
+
+**可行性前提**：IHG / Marriott 無公開查價 API，表中大量「私享」價更只有登入會員後台才看得到，Agoda Partner API 需申請且僅涵蓋 Agoda 訂房，爬蟲則會被 bot 偵測攔阻並違反各站 ToS。因此**不做自動查價**，採半自動：人工填入現查價，系統負責結構化比較、跌幅計算與「該去查價了」的提醒。
+
+#### 8.1 欄位
+
+飯店表尾端追加兩欄（索引 8、9）：
+
+| 索引 | 欄位 | 格式 | 說明 |
+|-----|------|------|------|
+| 8 | 現查價 | 同「價錢」欄，如 `THB 27,000` | 最近一次查到的價格 |
+| 9 | 查價日 | `YYYY/MM/DD`（亦接受 `M/D`） | 最近一次查價的日期 |
+
+**自動補日期**：在新增 / 編輯飯店列時，若填了「現查價」但「查價日」留空，存檔時自動填入今天。否則該列會因查價日永遠為空而一直留在待查價清單上。
+
+#### 8.2 價格解析 `parseMoney()`
+
+*   支援前綴：`NT$`、`US$`、`TWD`、`THB`、`JPY`、`HKD`、`USD`、`EUR`、`SGD`、`MYR`、`KRW`、`CNY`；`NT$`→`TWD`、`US$`→`USD`。
+*   無前綴的純數字視為幣別未知（`?`），比較時當作與對方同幣別（純數字緊鄰 THB 價時幾乎都是同幣別）。
+*   **含 `Point` / `積分` / `哩` / `里` 一律回傳 `null`** —— 積分訂房沒有「跌價」可言（只有獎勵表變動），既不比價也不列入提醒。沿用 `saveRowEdit()` 既有的同一組關鍵字。
+
+#### 8.3 跌幅顯示 `applyQuoteStyles()`
+
+| 情境 | class | 呈現 |
+|------|-------|------|
+| 現查價 < 價錢（同幣別） | `.hotel-quote.q-down` | 紅字 + `↓N% (省 X)` |
+| 現查價 ≥ 價錢 | `.hotel-quote.q-flat` | 灰字，無標記 |
+| 幣別不同 | `.hotel-quote.q-warn` | 琥珀字 + `⚠ 幣別不同`，不比較 |
+
+**⚠️ 跌幅以 `data-delta` 屬性 + `::after` 呈現，不可改成插入子節點。** `editRow()` 是用 `td.textContent` 回填編輯表單，加子節點會讓輸入框變成「27,000 ↓10%」而污染資料。
+
+#### 8.4 待查價提醒卡 `renderPriceWatch()`
+
+*   位置：`#price-watch`，置於 `.tab-bar` **之上**的全域橫幅。未來行程橫跨 2026 與 2027 兩個 tab，放進各 tab 的 `.summary` 會看不到另一邊。
+*   `updateSummaryStats()` 只讀 `summaryCards[0..3]`，故本卡片不影響既有摘要統計。
+*   納入條件（三者皆須成立）：
+    1.  入住日 > 今天（`M/D` 推年沿用 `addDayOfWeek()` 的同一套邏輯：月份小於行程起始月即為隔年，故 12/28–1/3 跨年住宿可正確解析）
+    2.  「價錢」可解析為金額（積分訂房排除）
+    3.  「查價日」為空，或距今 > `STALE_DAYS`（預設 14 天）
+*   每列顯示：酒店（可點擊）· 行程目的地 · 入住日 · `已 N 天未查` 或 `從未查價` · 若已跌則加 `目前已跌 N%`。
+*   **0 筆時整張卡 `display:none`**，不佔版面。
+*   `pwJump()` 切換到該列所屬 tab、捲動至該列並閃黃底（`.row-flash`）。
+
+**⚠️ `pwJump` 必須掛在 `window` 上。** 整個 CRUD 模組包在 IIFE 內，而提醒卡的項目是用 inline `onclick` 呼叫；與 `toggleEditMode` / `resetAllEdits` / `hideModal` 同理。
+
+#### 8.5 儲存與刷新
+
+*   不新增任何 store key。現查價與查價日就是第 9、10 格 `<td>`，走既有 `rowEdits` 持久化至 MongoDB / localStorage。
+*   所有編輯都會經過 `saveStore()` → `updateLastUpdatedDisplay()`，故在該處呼叫 `refreshPriceWatch()`（= `padHotelRows()` + `applyQuoteStyles()` + `renderPriceWatch()`），無須在各編輯函式分別掛鉤。
+
+#### 8.6 一併處理：移除殘留的 colspan 佔位列
+
+異動 #5（2026/06/09）只清掉 2027 Trip 1–2 的 colspan 佔位列，**另外 12 筆仍殘留**於 2026 Trip 3、2024 T1–T7、2023 T1–T4、2022 T1。本次全數移除改為空白 tbody，原因有二：
+
+1.  §5.1 已明令禁止，且它們正是 `editRow()` 表單破損的成因。
+2.  `padHotelRows()` 會把 1 格的 colspan 列補成 10 格，造成版面破圖。
+
+`padHotelRows()` 另加防線：遇到含 `colspan` 的列直接跳過。
+
+---
+
+*最後更新日期：2026/12/09*
