@@ -59,6 +59,14 @@
 
 **⚠️ 欄位只能加在尾端。** `rowEdits` 以欄位索引存成陣列（見「完整 Data Schema」），既有飯店列存的是 8 格，對應 index 0–7；在中間插入欄位會讓所有已存編輯資料錯位。尾端追加則讓舊陣列繼續正確對應，且 `editRow()` 的表單欄位是從 `<thead>` 動態生成，不需改動。
 
+**⚠️ 索引運算一律使用 `HOTEL_CELL_SEL`。** DOM 中混有非資料欄的合成儲存格：`.nightly-rate`（每晚房價，注入於邏輯索引 7 之前）、`.td-copy`、`.row-actions`、`.flight-placeholder`。任何以索引存取儲存格的程式都**必須**用
+
+```js
+td:not(.flight-placeholder):not(.td-copy):not(.row-actions):not(.nightly-rate)
+```
+
+取得「邏輯儲存格」清單（`editRow()` / `saveRowEdit()` / `openAddModal()` 皆然），用 `td:not(.row-actions)` 之類的簡化選擇器會讓索引錯位。對應的表頭選擇器需另外排除 `.nightly-heading`。
+
 **⚠️ 尚未確認飯店時：保持 `<tbody></tbody>` 空白即可，切勿插入 `colspan` 佔位列。**
 
 > **原因**：`<tr><td colspan="8">...</td></tr>` 只有 1 個 `<td>`，當使用者在編輯模式下點擊該列的 ✏️ 按鈕時，`editRow()` 只能看到 1 個欄位，導致表單破損、資料無法正常輸入。新增飯店資料請一律使用「＋ 新增一行」按鈕。
@@ -107,7 +115,7 @@
 | 2023 T1–T4 | 有結構，待補資料（空白 tbody） |
 | 2022 T1 | 已填入完整資料 |
 
-**⚠️ 已知結構債（過去行程，尚未修）：** 2023 T4（URT）與 2022 T1（Tokyo）的 `.hotel-section` 掉在 `.trip` 之外，2024 T7（Taiwan TPE）則完全沒有 `.hotel-section`。三者的 tbody 皆為空且屬過去行程，不影響跌價提醒（過去行程本就被排除），但日後若要補這幾趟的飯店資料，須先修正 `</div>` 巢狀。
+**⚠️ 已知結構債（過去行程，尚未修）：** 2023 Tab 有一個 `.hotel-section` 掉在 `.trip` 之外（tbody 為空），2024 T7（Taiwan TPE）則完全沒有 `.hotel-section`。兩者皆屬過去行程且無資料，不影響跌價提醒（過去行程本就被排除），但日後若要補這兩趟的飯店資料，須先修正 `</div>` 巢狀。
 
 ### 3. 多分頁管理 (Tab Navigation)
 *   支援 2027 (計劃)、2026 (當前)、2025 (歷史) 及 2022-2024 (歷史) 的切換。
@@ -265,7 +273,7 @@ localStorage / MongoDB store 欄位說明：
 
 #### 8.6 一併處理：移除殘留的 colspan 佔位列
 
-異動 #5（2026/06/09）只清掉 2027 Trip 1–2 的 colspan 佔位列，**另外 12 筆仍殘留**於 2026 Trip 3、2024 T1–T7、2023 T1–T4、2022 T1。本次全數移除改為空白 tbody，原因有二：
+異動 #5（2026/06/09）只清掉 2027 Trip 1–2 的 colspan 佔位列，**另外 11 筆仍殘留**於 2026 Trip 3、2024、2023、2022 各 tab。本次全數移除改為空白 tbody，原因有二：
 
 1.  §5.1 已明令禁止，且它們正是 `editRow()` 表單破損的成因。
 2.  `padHotelRows()` 會把 1 格的 colspan 列補成 10 格，造成版面破圖。
